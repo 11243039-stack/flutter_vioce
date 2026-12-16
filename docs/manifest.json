@@ -1,11 +1,11 @@
 {
-    "name": "voice_assistant_app",
-    "short_name": "voice_assistant_app",
+    "name": "CS 智慧語音助理",
+    "short_name": "語音助理",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "CS 智慧語音助理",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
