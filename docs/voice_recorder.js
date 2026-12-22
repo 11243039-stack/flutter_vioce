@@ -110,3 +110,53 @@
 
   window.voiceRecorder = { supported, start, stop, cancel };
 })();
+
+// 語音播報（給 Web 用）：每次建立新的 utterance、正常語速；
+// iPhone 只允許使用者按按鈕時開始的播報，所以按麥克風時先 unlock()
+(function () {
+  const synth = window.speechSynthesis;
+  let unlocked = false;
+
+  function pickVoice() {
+    const voices = synth.getVoices();
+    const norm = (l) => (l || '').replace('_', '-').toLowerCase();
+    return voices.find((v) => norm(v.lang) === 'zh-tw') ||
+      voices.find((v) => norm(v.lang).startsWith('zh-hant')) ||
+      voices.find((v) => norm(v.lang).startsWith('zh')) || null;
+  }
+
+  function unlock() {
+    if (!synth || unlocked) return;
+    unlocked = true;
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    synth.speak(u);
+  }
+
+  function stop() {
+    if (synth && (synth.speaking || synth.pending)) synth.cancel();
+  }
+
+  function speak(text) {
+    return new Promise((resolve) => {
+      if (!synth) { resolve('no speechSynthesis'); return; }
+      if (!text || !text.trim()) { resolve('empty'); return; }
+      stop();
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = 'zh-TW';
+      const v = pickVoice();
+      if (v) u.voice = v;
+      u.rate = 1.0;
+      u.pitch = 1.0;
+      let done = false;
+      const finish = (r) => { if (!done) { done = true; clearTimeout(timer); resolve(r); } };
+      const timer = setTimeout(() => finish('timeout'), 8000 + text.length * 400);
+      u.onstart = () => console.log('[tts] start');
+      u.onend = () => finish('end');
+      u.onerror = (e) => finish('error: ' + e.error);
+      synth.speak(u);
+    });
+  }
+
+  window.voiceTts = { unlock, speak, stop };
+})();
