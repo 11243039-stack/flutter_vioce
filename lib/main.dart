@@ -581,8 +581,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isStarting = false;
   // Web：上一個瀏覽器辨識器是否已結束（收到 notListening / done）
   bool _webRecEnded = true;
-  // iPhone 模式：一次只聽一句（continuous = false），iOS 的連續辨識常常第二次就收不到音
-  bool _singleShot = kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  // 一次只聽一句（continuous = false）。實測 iPhone 上這個模式完全收不到文字，預設關閉
+  bool _singleShot = false;
   // 畫面上的除錯紀錄（手機看不到 console）
   final List<String> _debugLog = [];
 
