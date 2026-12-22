@@ -699,17 +699,24 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _toggleListening() async {
+    if (_isStarting) return;
+
+    // iPhone 只允許「使用者按下按鈕時」開始的網頁語音播報，
+    // 先在這裡停掉舊播報並解鎖，之後 AI 回覆才能出聲
+    if (kIsWeb) {
+      webTtsStop();
+      webTtsUnlock();
+    }
+
+    if (_recordMode && kIsWeb) {
+      await _toggleRecording();
+      return;
+    }
+
     if (!_speechAvailable) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('無法使用麥克風，請檢查權限或改用下方文字輸入。')));
-      return;
-    }
-
-    if (_isStarting) return;
-
-    if (_recordMode && kIsWeb) {
-      await _toggleRecording();
       return;
     }
 
@@ -729,7 +736,6 @@ class _HomeScreenState extends State<HomeScreen> {
         // 2. 同一個 webkitSpeechRecognition 物件用過一次後常常就收不到音，
         //    所以每次都換一個新的辨識器
         // 3. 播報中的 TTS 會佔用音訊，先停掉（不 await，避免失去手勢）
-        _flutterTts.stop();
         if (!_webRecEnded) {
           // 上一輪還在收尾（極少見），先中止並等它結束，避免舊事件干擾新的一輪
           await _speech.cancel();
@@ -799,7 +805,6 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _isStarting = true;
     try {
-      _flutterTts.stop();
       _dbg('record start');
       await webRecorderStart();
       if (!mounted) return;
@@ -891,6 +896,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _handleUserInput(String text) {
+    if (kIsWeb) webTtsUnlock();
     final cleanText = text.trim();
     if (cleanText.isEmpty) return;
 
@@ -1156,11 +1162,23 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _stopTts() {
+    if (kIsWeb) {
+      webTtsStop();
+    } else {
+      _flutterTts.stop();
+    }
+  }
+
   void _speak(String text) {
+    final clean = text.replaceAll(RegExp(r'[📅📝✅ℹ️•\n]', unicode: true), ' ');
     _dbg('TTS speak');
-    _flutterTts.speak(
-      text.replaceAll(RegExp(r'[📅📝✅ℹ️•\n]', unicode: true), ' '),
-    );
+    if (kIsWeb) {
+      // Web 用自己的播報（每次新的 utterance、正常語速），iPhone 上比 flutter_tts 可靠
+      webTtsSpeak(clean).then((r) => _dbg('TTS: $r'));
+    } else {
+      _flutterTts.speak(clean);
+    }
   }
 
   void _showDebugSheet() {
@@ -1201,7 +1219,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   value: _isTtsEnabled,
                   onChanged: (v) {
                     setState(() => _isTtsEnabled = v);
-                    if (!v) _flutterTts.stop();
+                    if (!v) _stopTts();
                     setSheet(() {});
                   },
                 ),
@@ -1271,7 +1289,7 @@ class _HomeScreenState extends State<HomeScreen> {
             tooltip: _isTtsEnabled ? '關閉語音播報' : '開啟語音播報',
             onPressed: () {
               setState(() => _isTtsEnabled = !_isTtsEnabled);
-              if (!_isTtsEnabled) _flutterTts.stop();
+              if (!_isTtsEnabled) _stopTts();
             },
           ),
           IconButton(

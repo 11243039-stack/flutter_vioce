@@ -29,3 +29,24 @@ Future<String> webRecorderStop() async {
 void webRecorderCancel() {
   _recorder?.callMethod<JSAny?>('cancel'.toJS);
 }
+
+// ---------- 語音播報（web/voice_recorder.js 的 window.voiceTts） ----------
+JSObject? get _tts => globalContext.has('voiceTts')
+    ? globalContext['voiceTts'] as JSObject
+    : null;
+
+void webTtsUnlock() {
+  _tts?.callMethod<JSAny?>('unlock'.toJS);
+}
+
+/// 播報文字，結束時回傳 'end' / 'error: ...' / 'timeout'
+Future<String> webTtsSpeak(String text) async {
+  final t = _tts;
+  if (t == null) return 'voiceTts not loaded';
+  final r = await t.callMethod<JSPromise<JSString>>('speak'.toJS, text.toJS).toDart;
+  return r.toDart;
+}
+
+void webTtsStop() {
+  _tts?.callMethod<JSAny?>('stop'.toJS);
+}
