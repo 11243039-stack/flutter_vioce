@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,8 @@ import 'package:intl/intl.dart';
 
 import 'api_services.dart';
 import 'system_calendar.dart';
+import 'web_recorder_stub.dart'
+    if (dart.library.js_interop) 'web_recorder_web.dart';
 
 /// 由 CI 以 --dart-define=BUILD_TAG=<commit> 帶入，用來確認手機上跑的是哪一版
 const String kBuildTag = String.fromEnvironment('BUILD_TAG', defaultValue: 'dev');
@@ -583,6 +586,11 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _webRecEnded = true;
   // 一次只聽一句（continuous = false）。實測 iPhone 上這個模式完全收不到文字，預設關閉
   bool _singleShot = false;
+  // 錄音模式：錄完交給 Gemini 轉文字。iPhone 網頁版預設開啟，
+  // 因為 iOS 的 Web Speech API 只有第一次收得到聲音
+  bool _recordMode = kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  bool _isTranscribing = false;
+  Timer? _recordLimitTimer;
   // 畫面上的除錯紀錄（手機看不到 console）
   final List<String> _debugLog = [];
 
@@ -700,6 +708,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
     if (_isStarting) return;
 
+    if (_recordMode && kIsWeb) {
+      await _toggleRecording();
+      return;
+    }
+
     if (_isListening) {
       await _speech.stop();
       if (!mounted) return;
@@ -758,6 +771,86 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } finally {
       _isStarting = false;
+    }
+  }
+
+  /// 錄音模式：第一次按開始錄音，再按一次（或 30 秒到）停止並交給 Gemini 轉文字
+  Future<void> _toggleRecording() async {
+    if (_isTranscribing) return;
+
+    if (_isListening) {
+      await _finishRecording();
+      return;
+    }
+
+    if (!ApiServices.hasLlmKey) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('錄音模式需要 Gemini API 金鑰，請先到右上角設定輸入。')),
+      );
+      _openSettings();
+      return;
+    }
+    if (!webRecorderSupported()) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('這個瀏覽器不支援錄音，請改用文字輸入。')),
+      );
+      return;
+    }
+
+    _isStarting = true;
+    try {
+      _flutterTts.stop();
+      _dbg('record start');
+      await webRecorderStart();
+      if (!mounted) return;
+      setState(() {
+        _isListening = true;
+        _currentWords = '';
+      });
+      _recordLimitTimer?.cancel();
+      _recordLimitTimer = Timer(const Duration(seconds: 30), () {
+        if (_isListening && !_isTranscribing) _finishRecording();
+      });
+    } catch (e) {
+      _dbg('record start failed: $e');
+      webRecorderCancel();
+      if (!mounted) return;
+      setState(() => _isListening = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('無法開啟麥克風，請允許 Safari 使用麥克風。($e)')),
+      );
+    } finally {
+      _isStarting = false;
+    }
+  }
+
+  Future<void> _finishRecording() async {
+    _recordLimitTimer?.cancel();
+    setState(() {
+      _isListening = false;
+      _isTranscribing = true;
+    });
+    try {
+      final wav = await webRecorderStop();
+      _dbg('record stop: ${(wav.length * 3 / 4 / 1024).toStringAsFixed(0)} KB, transcribing');
+      final text = await ApiServices.transcribeAudio(wav);
+      _dbg('transcript: $text');
+      if (!mounted) return;
+      setState(() => _isTranscribing = false);
+      if (text.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('沒有聽到說話內容，請再試一次。')),
+        );
+      } else {
+        _handleUserInput(text);
+      }
+    } catch (e) {
+      _dbg('transcribe failed: $e');
+      if (!mounted) return;
+      setState(() => _isTranscribing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('語音轉文字失敗：$e')),
+      );
     }
   }
 
@@ -1086,6 +1179,15 @@ class _HomeScreenState extends State<HomeScreen> {
                   subtitle: Text('版本：$kBuildTag'),
                 ),
                 SwitchListTile(
+                  title: const Text('錄音模式（Gemini 轉文字）'),
+                  subtitle: const Text('iPhone 建議開啟，需要 Gemini API 金鑰'),
+                  value: _recordMode,
+                  onChanged: (v) {
+                    setState(() => _recordMode = v);
+                    setSheet(() {});
+                  },
+                ),
+                SwitchListTile(
                   title: const Text('iPhone 模式（一次聽一句）'),
                   subtitle: const Text('iPhone 第二次收不到聲音時開啟'),
                   value: _singleShot,
@@ -1148,6 +1250,8 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _recordLimitTimer?.cancel();
+    if (kIsWeb) webRecorderCancel();
     _speech.stop();
     _flutterTts.stop();
     _textController.dispose();
@@ -1236,7 +1340,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
         // 即時語音辨識預覽條
-        if (_isListening)
+        if (_isListening || _isTranscribing)
           Container(
             width: double.infinity,
             color: Theme.of(context).colorScheme.primaryContainer,
@@ -1251,7 +1355,13 @@ class _HomeScreenState extends State<HomeScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    _currentWords.isEmpty ? '正在聆聽，請說話...' : _currentWords,
+                    _isTranscribing
+                        ? '辨識中...'
+                        : _recordMode && kIsWeb
+                            ? '錄音中，說完再按一次麥克風'
+                            : _currentWords.isEmpty
+                                ? '正在聆聽，請說話...'
+                                : _currentWords,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.onPrimaryContainer,
                       fontWeight: FontWeight.w500,

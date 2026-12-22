@@ -381,7 +381,43 @@ class ApiServices {
       ],
       'generationConfig': {'maxOutputTokens': 1024},
     });
+    return _callGemini(body, client: client);
+  }
 
+  /// 語音轉文字：把錄音（WAV base64）交給 Gemini 逐字轉寫
+  /// （iPhone 網頁版的 Web Speech API 不可靠，改用這個）
+  static Future<String> transcribeAudio(
+    String wavBase64, {
+    http.Client? client,
+  }) async {
+    if (!hasLlmKey) throw const ApiException('尚未設定 Gemini API 金鑰');
+
+    final body = jsonEncode({
+      'contents': [
+        {
+          'role': 'user',
+          'parts': [
+            {
+              'text':
+                  '請把這段語音逐字轉寫成繁體中文（台灣）文字。'
+                  '只輸出說話內容本身，不要加引號、說明或標點以外的任何東西。'
+                  '如果聽不到任何人說話，只輸出 [無語音]。',
+            },
+            {
+              'inlineData': {'mimeType': 'audio/wav', 'data': wavBase64},
+            },
+          ],
+        },
+      ],
+      'generationConfig': {'maxOutputTokens': 512, 'temperature': 0},
+    });
+    final text = await _callGemini(body, client: client);
+    final cleaned = text.replaceAll('[無語音]', '').trim();
+    return cleaned;
+  }
+
+  /// 依序嘗試各個 Gemini 模型，回傳第一個成功的文字結果
+  static Future<String> _callGemini(String body, {http.Client? client}) async {
     final c = client ?? http.Client();
     var lastError = 'AI 服務目前無法使用，請稍後再試';
     try {
