@@ -9,10 +9,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 
 import 'api_services.dart';
+import 'system_calendar.dart';
 
 /// 由 CI 以 --dart-define=BUILD_TAG=<commit> 帶入，用來確認手機上跑的是哪一版
 const String kBuildTag = String.fromEnvironment('BUILD_TAG', defaultValue: 'dev');
-import 'system_calendar.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
