@@ -36,6 +36,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   #語音辨識 (Speech-to-Text)
   speech_to_text: ^7.0.0
+  # 直接呼叫平台層，讓 Web（iPhone）每次換新的辨識器
+  speech_to_text_platform_interface: ^2.5.0
   #語音合成播報 (Text-to-Speech)
   flutter_tts: ^4.2.0
   #本機資料儲存 (儲存行事曆)

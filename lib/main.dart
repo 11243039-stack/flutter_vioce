@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:speech_to_text_platform_interface/speech_to_text_platform_interface.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
@@ -575,6 +576,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _speechSubmitted = false;
   // 正在啟動麥克風中（防止連點造成重複 listen）
   bool _isStarting = false;
+  // Web：上一個瀏覽器辨識器是否已結束（收到 notListening / done）
+  bool _webRecEnded = true;
 
   // 聊天記錄與行事曆資料
   final List<ChatMessage> _messages = [];
@@ -603,6 +606,7 @@ class _HomeScreenState extends State<HomeScreen> {
         onStatus: (status) {
           debugPrint('Speech status: $status');
           if (status == 'done' || status == 'notListening') {
+            _webRecEnded = true;
             if (!mounted) return;
             if (_isListening) {
               setState(() => _isListening = false);
@@ -687,17 +691,32 @@ class _HomeScreenState extends State<HomeScreen> {
 
     _isStarting = true;
     try {
-      await _flutterTts.stop();
-
-      // 上一輪辨識可能還沒完全結束（收到 finalResult 後 plugin 仍在收尾），
-      // 直接 listen 會失敗（Android: error_busy / Web: InvalidStateError），
-      // 所以先取消，再稍等讓麥克風釋放。
-      if (_speech.isListening) {
-        await _speech.cancel();
+      if (kIsWeb) {
+        // iPhone（Safari / iOS 上所有瀏覽器都是 WebKit）：
+        // 1. 不能在按鈕之後先 await / delay，否則失去「使用者手勢」，麥克風收不到聲音
+        // 2. 同一個 webkitSpeechRecognition 物件用過一次後常常就收不到音，
+        //    所以每次都換一個新的辨識器
+        // 3. 播報中的 TTS 會佔用音訊，先停掉（不 await，避免失去手勢）
+        _flutterTts.stop();
+        if (!_webRecEnded) {
+          // 上一輪還在收尾（極少見），先中止並等它結束，避免舊事件干擾新的一輪
+          await _speech.cancel();
+          for (var i = 0; i < 20 && !_webRecEnded; i++) {
+            await Future.delayed(const Duration(milliseconds: 50));
+          }
+        }
+        await SpeechToTextPlatform.instance.initialize();
+      } else {
+        await _flutterTts.stop();
+        // 上一輪辨識可能還沒完全結束，直接 listen 會 error_busy，先取消再稍等
+        if (_speech.isListening) {
+          await _speech.cancel();
+        }
+        await Future.delayed(const Duration(milliseconds: 300));
       }
-      await Future.delayed(const Duration(milliseconds: 300));
       if (!mounted) return;
 
+      _webRecEnded = false;
       setState(() {
         _isListening = true;
         _speechSubmitted = false;
@@ -729,7 +748,8 @@ class _HomeScreenState extends State<HomeScreen> {
         // 瀏覽器的語音辨識使用 BCP 47 格式（zh-TW）
         localeId: kIsWeb ? 'zh-TW' : 'zh_TW',
         listenFor: const Duration(seconds: 30),
-        pauseFor: const Duration(seconds: 3),
+        // 安靜多久自動結束；太短的話還沒開口就被停掉
+        pauseFor: const Duration(seconds: 5),
         listenOptions: stt.SpeechListenOptions(
           partialResults: true,
           cancelOnError: true,
