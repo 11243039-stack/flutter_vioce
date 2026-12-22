@@ -265,7 +265,19 @@ class AssistantEngine {
         RegExp(r'今天|明天|後天|下週|\d+月\d+日').hasMatch(text) &&
         !RegExp(r'提醒|新增|加入|記錄|預約|開會').hasMatch(text);
     final isTravel = RegExp(r'旅遊|推薦|景點|玩').hasMatch(text);
-    if (hasCalendarNoun && !isTravel && (hasQueryVerb || asksAboutDay)) {
+    // 「明天有什麼事」「明天要做什麼」「明天有開會嗎」這類問句，沒說「行程」也算查詢
+    final hasDay = RegExp(r'今天|明天|後天|下週|\d+月\d+日').hasMatch(text);
+    final isQuestion = RegExp(
+      r'有什麼|有哪些|有沒有|要做什麼|做什麼|幹嘛|什麼事|忙不忙|有空|嗎|呢|\?|？',
+    ).hasMatch(text);
+    final hasAddVerb = RegExp(r'提醒|新增|加入|記錄|預約').hasMatch(text);
+    final otherTopic = RegExp(
+      r'天氣|下雨|溫度|氣溫|冷|熱|吃|餐|美食|匯率|換|日圓|美金|台幣',
+    ).hasMatch(text);
+    final asksDaySchedule = hasDay && isQuestion && !hasAddVerb && !otherTopic;
+    if (!isTravel &&
+        ((hasCalendarNoun && (hasQueryVerb || asksAboutDay)) ||
+            asksDaySchedule)) {
       String dayLabel = '';
       for (final d in ['今天', '明天', '後天']) {
         if (text.contains(d)) {
@@ -982,11 +994,15 @@ class _HomeScreenState extends State<HomeScreen> {
           final day = AssistantEngine.resolveDay(dayLabel);
           final sys = await SystemCalendarService.eventsOn(day);
           final sysTitles = sys.events.map((e) => e['title']).toSet();
+          // 「明天」要以「新增那天」為基準換算成實際日期再比對
+          final dayKey = RegExp(r'今天|明天|後天|下週|\d+月\d+日');
           final localMatches = _events
+              .where((e) => dayKey.hasMatch(e.timeLabel))
               .where(
-                (e) =>
-                    e.timeLabel.contains(dayLabel) ||
-                    dayLabel.contains(e.timeLabel),
+                (e) => DateUtils.isSameDay(
+                  AssistantEngine.resolveDay(e.timeLabel, now: e.createdAt),
+                  day,
+                ),
               )
               .where((e) => !sysTitles.contains(e.title))
               .map((e) => '• [${e.timeLabel}] ${e.title}');
