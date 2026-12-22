@@ -1,0 +1,49 @@
+name: Build Flutter web to docs/
+
+on:
+  push:
+    branches: [master]
+    paths-ignore:
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-web
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+
+      # 不帶 API 金鑰（金鑰由使用者在 App 設定畫面輸入），避免金鑰被編進公開網站
+      - run: flutter build web --release --base-href /flutter_vioce/
+
+      - name: Copy build to docs/
+        run: |
+          rm -rf docs
+          cp -r build/web docs
+          touch docs/.nojekyll
+
+      - name: Commit docs/
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git add docs
+          if git diff --cached --quiet; then
+            echo "No changes in docs/"
+          else
+            git commit -m "Rebuild web site (docs/) from ${GITHUB_SHA::7}"
+            git push
+          fi

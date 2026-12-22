@@ -573,6 +573,8 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isTtsEnabled = true;
   String _currentWords = '';
   bool _speechSubmitted = false;
+  // 正在啟動麥克風中（防止連點造成重複 listen）
+  bool _isStarting = false;
 
   // 聊天記錄與行事曆資料
   final List<ChatMessage> _messages = [];
@@ -599,15 +601,29 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       _speechAvailable = await _speech.initialize(
         onStatus: (status) {
+          debugPrint('Speech status: $status');
           if (status == 'done' || status == 'notListening') {
-            if (mounted) {
+            if (!mounted) return;
+            if (_isListening) {
               setState(() => _isListening = false);
             }
+            // 辨識自己結束但沒收到 finalResult 時（Web 常見），把已辨識的文字送出
+            _submitSpeech();
           }
         },
         onError: (error) {
-          if (mounted) {
-            setState(() => _isListening = false);
+          debugPrint('Speech error: ${error.errorMsg} (permanent: ${error.permanent})');
+          if (!mounted) return;
+          setState(() => _isListening = false);
+          _submitSpeech();
+          // 沒聽到聲音 / 沒辨識到內容屬於正常情況，不用跳錯誤
+          const silentErrors = {
+            'error_no_match',
+            'error_speech_timeout',
+            'no-speech',
+            'aborted',
+          };
+          if (!silentErrors.contains(error.errorMsg)) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(content: Text('語音辨識錯誤: ${error.errorMsg}')),
             );
@@ -618,6 +634,8 @@ class _HomeScreenState extends State<HomeScreen> {
       debugPrint('Speech init error: $e');
     }
 
+    // 讓 stop() / speak() 等待播報真正結束，避免 TTS 佔用音訊時開麥克風
+    await _flutterTts.awaitSpeakCompletion(true);
     await _flutterTts.setLanguage('zh-TW');
     await _flutterTts.setSpeechRate(0.5);
     await _flutterTts.setPitch(1.0);
@@ -657,23 +675,65 @@ class _HomeScreenState extends State<HomeScreen> {
       return;
     }
 
+    if (_isStarting) return;
+
     if (_isListening) {
       await _speech.stop();
       if (!mounted) return;
       setState(() => _isListening = false);
       _submitSpeech();
-    } else {
+      return;
+    }
+
+    _isStarting = true;
+    try {
       await _flutterTts.stop();
+
+      // 上一輪辨識可能還沒完全結束（收到 finalResult 後 plugin 仍在收尾），
+      // 直接 listen 會失敗（Android: error_busy / Web: InvalidStateError），
+      // 所以先取消，再稍等讓麥克風釋放。
+      if (_speech.isListening) {
+        await _speech.cancel();
+      }
+      await Future.delayed(const Duration(milliseconds: 300));
       if (!mounted) return;
+
       setState(() {
         _isListening = true;
         _speechSubmitted = false;
         _currentWords = '';
       });
+
+      if (!await _startListen()) {
+        // 第一次失敗就重置後再試一次
+        await _speech.cancel();
+        await Future.delayed(const Duration(milliseconds: 500));
+        if (!mounted) return;
+        if (!await _startListen()) {
+          if (!mounted) return;
+          setState(() => _isListening = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('麥克風啟動失敗，請再按一次。')),
+          );
+        }
+      }
+    } finally {
+      _isStarting = false;
+    }
+  }
+
+  /// 開始一輪語音辨識，成功回傳 true
+  Future<bool> _startListen() async {
+    try {
       await _speech.listen(
         // 瀏覽器的語音辨識使用 BCP 47 格式（zh-TW）
+        localeId: kIsWeb ? 'zh-TW' : 'zh_TW',
+        listenFor: const Duration(seconds: 30),
+        pauseFor: const Duration(seconds: 3),
         listenOptions: stt.SpeechListenOptions(
-          localeId: kIsWeb ? 'zh-TW' : 'zh_TW',
+          partialResults: true,
+          cancelOnError: true,
+          listenMode: stt.ListenMode.confirmation,
         ),
         onResult: (result) {
           if (!mounted || _speechSubmitted) return;
@@ -686,6 +746,10 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         },
       );
+      return true;
+    } catch (e) {
+      debugPrint('Speech listen error: $e');
+      return false;
     }
   }
 
