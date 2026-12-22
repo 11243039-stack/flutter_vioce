@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>麥克風測試</title>
+<style>
+  body { font: 15px -apple-system, system-ui, sans-serif; margin: 0; padding: 12px; background: #f6f6f8; color: #222; }
+  h1 { font-size: 18px; margin: 4px 0 8px; }
+  .opts label { display: flex; align-items: center; gap: 8px; padding: 6px 0; }
+  .opts input { width: 22px; height: 22px; }
+  .btns { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 10px 0; }
+  button { font-size: 16px; padding: 14px 8px; border: 0; border-radius: 10px; background: #4a5a96; color: #fff; }
+  button.alt { background: #888; }
+  #text { min-height: 28px; padding: 10px; background: #fff; border-radius: 8px; font-size: 18px; }
+  #log { margin-top: 10px; background: #111; color: #9f9; font: 12px ui-monospace, monospace; padding: 8px; border-radius: 8px; height: 45vh; overflow: auto; white-space: pre-wrap; }
+  .ua { font-size: 11px; color: #666; word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>麥克風測試（不經過 Flutter）</h1>
+<div class="opts">
+  <label><input type="checkbox" id="cont" checked> continuous（連續聽）</label>
+  <label><input type="checkbox" id="interim" checked> interimResults（即時文字）</label>
+  <label><input type="checkbox" id="fresh" checked> 每次建立新的辨識器</label>
+</div>
+<div class="btns">
+  <button id="start">🎤 開始</button>
+  <button id="stop" class="alt">停止 stop()</button>
+  <button id="abort" class="alt">中止 abort()</button>
+  <button id="tts" class="alt">🔊 播放語音</button>
+</div>
+<div id="text">（辨識文字會顯示在這裡）</div>
+<div id="log"></div>
+<p class="ua" id="ua"></p>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const t0 = Date.now();
+  const log = (s) => {
+    const line = ((Date.now() - t0) / 1000).toFixed(1).padStart(6) + 's  ' + s + '\n';
+    $('log').textContent += line;
+    $('log').scrollTop = 1e9;
+  };
+  $('ua').textContent = navigator.userAgent;
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) log('❌ 這個瀏覽器沒有 SpeechRecognition');
+  let rec = null, round = 0;
+
+  function make() {
+    const r = new SR();
+    for (const ev of ['start', 'audiostart', 'soundstart', 'speechstart', 'speechend', 'soundend', 'audioend', 'nomatch', 'end']) {
+      r.addEventListener(ev, () => log('ev: ' + ev));
+    }
+    r.addEventListener('error', (e) => log('❌ error: ' + e.error + (e.message ? ' ' + e.message : '')));
+    r.addEventListener('result', (e) => {
+      const txt = Array.from(e.results).map((x) => x[0].transcript + (x.isFinal ? '✔' : '')).join(' | ');
+      $('text').textContent = txt;
+      log('✅ result: ' + txt);
+    });
+    return r;
+  }
+
+  $('start').onclick = () => {
+    round++;
+    if (!rec || $('fresh').checked) rec = make();
+    rec.lang = 'zh-TW';
+    rec.continuous = $('cont').checked;
+    rec.interimResults = $('interim').checked;
+    log(`----- 第 ${round} 次 start (continuous=${rec.continuous}, interim=${rec.interimResults}, 新辨識器=${$('fresh').checked})`);
+    try { rec.start(); } catch (e) { log('❌ start 失敗: ' + e.name + ' ' + e.message); }
+  };
+  $('stop').onclick = () => { log('stop()'); rec && rec.stop(); };
+  $('abort').onclick = () => { log('abort()'); rec && rec.abort(); };
+  $('tts').onclick = () => {
+    const u = new SpeechSynthesisUtterance('你好，這是語音播報測試。');
+    u.lang = 'zh-TW';
+    u.onstart = () => log('TTS start');
+    u.onend = () => log('TTS end');
+    u.onerror = (e) => log('TTS error: ' + e.error);
+    speechSynthesis.cancel();
+    speechSynthesis.speak(u);
+  };
+</script>
+</body>
+</html>
