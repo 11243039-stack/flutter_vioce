@@ -9,6 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 
 import 'api_services.dart';
+
+/// 由 CI 以 --dart-define=BUILD_TAG=<commit> 帶入，用來確認手機上跑的是哪一版
+const String kBuildTag = String.fromEnvironment('BUILD_TAG', defaultValue: 'dev');
 import 'system_calendar.dart';
 
 Future<void> main() async {
@@ -578,6 +581,17 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isStarting = false;
   // Web：上一個瀏覽器辨識器是否已結束（收到 notListening / done）
   bool _webRecEnded = true;
+  // iPhone 模式：一次只聽一句（continuous = false），iOS 的連續辨識常常第二次就收不到音
+  bool _singleShot = kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+  // 畫面上的除錯紀錄（手機看不到 console）
+  final List<String> _debugLog = [];
+
+  void _dbg(String msg) {
+    final t = DateFormat('HH:mm:ss').format(DateTime.now());
+    debugPrint('[dbg] $msg');
+    _debugLog.add('$t  $msg');
+    if (_debugLog.length > 80) _debugLog.removeAt(0);
+  }
 
   // 聊天記錄與行事曆資料
   final List<ChatMessage> _messages = [];
@@ -604,7 +618,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       _speechAvailable = await _speech.initialize(
         onStatus: (status) {
-          debugPrint('Speech status: $status');
+          _dbg('status: $status');
           if (status == 'done' || status == 'notListening') {
             _webRecEnded = true;
             if (!mounted) return;
@@ -616,7 +630,7 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         },
         onError: (error) {
-          debugPrint('Speech error: ${error.errorMsg} (permanent: ${error.permanent})');
+          _dbg('error: ${error.errorMsg}');
           if (!mounted) return;
           setState(() => _isListening = false);
           _submitSpeech();
@@ -635,11 +649,16 @@ class _HomeScreenState extends State<HomeScreen> {
         },
       );
     } catch (e) {
-      debugPrint('Speech init error: $e');
+      _dbg('init error: $e');
     }
 
     // 讓 stop() / speak() 等待播報真正結束，避免 TTS 佔用音訊時開麥克風
+    _flutterTts.setStartHandler(() => _dbg('TTS start'));
+    _flutterTts.setCompletionHandler(() => _dbg('TTS done'));
+    _flutterTts.setCancelHandler(() => _dbg('TTS cancel'));
+    _flutterTts.setErrorHandler((m) => _dbg('TTS error: $m'));
     await _flutterTts.awaitSpeakCompletion(true);
+    _dbg('init: speech=$_speechAvailable web=$kIsWeb ios=${defaultTargetPlatform == TargetPlatform.iOS}');
     await _flutterTts.setLanguage('zh-TW');
     await _flutterTts.setSpeechRate(0.5);
     await _flutterTts.setPitch(1.0);
@@ -706,6 +725,7 @@ class _HomeScreenState extends State<HomeScreen> {
           }
         }
         await SpeechToTextPlatform.instance.initialize();
+        _dbg('new web recognizer');
       } else {
         await _flutterTts.stop();
         // 上一輪辨識可能還沒完全結束，直接 listen 會 error_busy，先取消再稍等
@@ -743,6 +763,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 開始一輪語音辨識，成功回傳 true
   Future<bool> _startListen() async {
+    _dbg('listen (singleShot=$_singleShot)');
     try {
       await _speech.listen(
         // 瀏覽器的語音辨識使用 BCP 47 格式（zh-TW）
@@ -751,11 +772,13 @@ class _HomeScreenState extends State<HomeScreen> {
         // 安靜多久自動結束；太短的話還沒開口就被停掉
         pauseFor: const Duration(seconds: 5),
         listenOptions: stt.SpeechListenOptions(
-          partialResults: true,
+          // false → 瀏覽器 continuous=false、interimResults=false（一次一句）
+          partialResults: !_singleShot,
           cancelOnError: true,
           listenMode: stt.ListenMode.confirmation,
         ),
         onResult: (result) {
+          _dbg('result${result.finalResult ? '(final)' : ''}: ${result.recognizedWords}');
           if (!mounted || _speechSubmitted) return;
           setState(() {
             _currentWords = result.recognizedWords;
@@ -768,7 +791,7 @@ class _HomeScreenState extends State<HomeScreen> {
       );
       return true;
     } catch (e) {
-      debugPrint('Speech listen error: $e');
+      _dbg('listen failed: $e');
       return false;
     }
   }
@@ -1040,8 +1063,62 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _speak(String text) {
+    _dbg('TTS speak');
     _flutterTts.speak(
       text.replaceAll(RegExp(r'[📅📝✅ℹ️•\n]', unicode: true), ' '),
+    );
+  }
+
+  void _showDebugSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.75,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ListTile(
+                  title: const Text('麥克風除錯'),
+                  subtitle: Text('版本：$kBuildTag'),
+                ),
+                SwitchListTile(
+                  title: const Text('iPhone 模式（一次聽一句）'),
+                  subtitle: const Text('iPhone 第二次收不到聲音時開啟'),
+                  value: _singleShot,
+                  onChanged: (v) {
+                    setState(() => _singleShot = v);
+                    setSheet(() {});
+                  },
+                ),
+                SwitchListTile(
+                  title: const Text('語音播報'),
+                  value: _isTtsEnabled,
+                  onChanged: (v) {
+                    setState(() => _isTtsEnabled = v);
+                    if (!v) _flutterTts.stop();
+                    setSheet(() {});
+                  },
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: ListView(
+                    reverse: true,
+                    padding: const EdgeInsets.all(12),
+                    children: _debugLog.reversed
+                        .map((l) => Text(l,
+                            style: const TextStyle(
+                                fontFamily: 'monospace', fontSize: 12)))
+                        .toList(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -1091,6 +1168,11 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() => _isTtsEnabled = !_isTtsEnabled);
               if (!_isTtsEnabled) _flutterTts.stop();
             },
+          ),
+          IconButton(
+            icon: const Icon(Icons.bug_report_outlined),
+            tooltip: '麥克風除錯',
+            onPressed: _showDebugSheet,
           ),
           IconButton(
             icon: const Icon(Icons.settings),

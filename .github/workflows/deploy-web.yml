@@ -28,7 +28,7 @@ jobs:
       - run: flutter pub get
 
       # 不帶 API 金鑰（金鑰由使用者在 App 設定畫面輸入），避免金鑰被編進公開網站
-      - run: flutter build web --release --base-href /flutter_vioce/
+      - run: flutter build web --release --base-href /flutter_vioce/ --dart-define=BUILD_TAG=${GITHUB_SHA::7}
 
       - name: Copy build to docs/
         run: |
