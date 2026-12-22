@@ -289,20 +289,26 @@ class AssistantEngine {
         text.contains('預約') ||
         text.contains('開會')) {
       String timeLabel = '未指定時間';
+      // 允許空白與逗號（語音轉文字常輸出「明天，12 點開會」）
       final timeRegex = RegExp(
-        r'(今天|明天|後天|下週[一二三四五六日]?|\d+月\d+日)?\s*(凌晨|早上|上午|中午|下午|傍晚|晚上)?\s*(\d+點(?:半|\d+分?)?|\d+:\d+)?',
+        r'(今天|明天|後天|下週[一二三四五六日]?|\d+\s*月\s*\d+\s*日)?[\s，,、]*(凌晨|早上|上午|中午|下午|傍晚|晚上)?[\s，,、]*(\d+\s*點(?:\s*半|\s*\d+\s*分?)?|\d+\s*:\s*\d+)?',
       );
       for (final match in timeRegex.allMatches(text)) {
-        final matched = match.group(0)!.trim();
-        if (matched.isNotEmpty) {
-          timeLabel = matched;
-          break;
+        if (match.group(1) == null &&
+            match.group(2) == null &&
+            match.group(3) == null) {
+          continue;
         }
+        timeLabel = match
+            .group(0)!
+            .replaceAll(RegExp(r'^[\s，,、]+|[\s，,、]+$'), '');
+        break;
       }
 
       String title = text
           .replaceAll(RegExp(r'(幫我|請|記錄|加入|新增|提醒我|行事曆)'), '')
           .replaceAll(timeLabel, '')
+          .replaceAll(RegExp(r'^[\s，,、。！!]+|[\s，,、。！!]+$'), '')
           .trim();
       if (title.isEmpty) title = '一般待辦事項';
 
