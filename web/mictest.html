@@ -29,6 +29,7 @@
   <button id="stop" class="alt">停止 stop()</button>
   <button id="abort" class="alt">中止 abort()</button>
   <button id="tts" class="alt">🔊 播放語音</button>
+  <button id="gum" class="alt" style="grid-column: span 2">🎙 保持麥克風串流 (getUserMedia)</button>
 </div>
 <div id="text">（辨識文字會顯示在這裡）</div>
 <div id="log"></div>
@@ -71,6 +72,15 @@
   };
   $('stop').onclick = () => { log('stop()'); rec && rec.stop(); };
   $('abort').onclick = () => { log('abort()'); rec && rec.abort(); };
+  let stream = null;
+  $('gum').onclick = async () => {
+    if (stream) { stream.getTracks().forEach((t) => t.stop()); stream = null; $('gum').textContent = '🎙 保持麥克風串流 (getUserMedia)'; log('串流已關閉'); return; }
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      $('gum').textContent = '🎙 串流開啟中（再按關閉）';
+      log('串流開啟: ' + stream.getAudioTracks().map((t) => t.label + ' ' + t.readyState).join(', '));
+    } catch (e) { log('❌ getUserMedia 失敗: ' + e.name + ' ' + e.message); }
+  };
   $('tts').onclick = () => {
     const u = new SpeechSynthesisUtterance('你好，這是語音播報測試。');
     u.lang = 'zh-TW';
