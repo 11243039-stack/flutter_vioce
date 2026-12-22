@@ -769,8 +769,9 @@ class _HomeScreenState extends State<HomeScreen> {
         // 瀏覽器的語音辨識使用 BCP 47 格式（zh-TW）
         localeId: kIsWeb ? 'zh-TW' : 'zh_TW',
         listenFor: const Duration(seconds: 30),
-        // 安靜多久自動結束；太短的話還沒開口就被停掉
-        pauseFor: const Duration(seconds: 5),
+        // 安靜多久自動結束。iPhone 模式沒有即時結果，計時器會在 iOS 送出文字前
+        // 就把辨識停掉，所以交給 iOS 自己判斷說完
+        pauseFor: _singleShot ? null : const Duration(seconds: 5),
         listenOptions: stt.SpeechListenOptions(
           // false → 瀏覽器 continuous=false、interimResults=false（一次一句）
           partialResults: !_singleShot,
